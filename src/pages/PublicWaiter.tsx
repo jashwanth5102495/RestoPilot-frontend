@@ -34,8 +34,32 @@ const PublicWaiter = () => {
   const isSubmittingRef = useRef(false);
   const lastSubmitTimeRef = useRef(0);
 
+  const fetchMenuOnly = async () => {
+    try {
+      const menuRes = await api.get(`/public/waiter/${slug}/menu`);
+      const activeCats = menuRes.data.data.categories || [];
+      const activeCatIds = new Set(activeCats.map((c: any) => c._id?.toString()));
+      const allDishes = menuRes.data.data.dishes || [];
+      const activeDishes = allDishes.filter((d: any) => {
+        const catId = typeof d.categoryId === 'object' ? d.categoryId?._id?.toString() : d.categoryId?.toString();
+        return !catId || activeCatIds.has(catId);
+      });
+      setDishes(activeDishes);
+    } catch (err) {
+      // Background silent refresh
+    }
+  };
+
   useEffect(() => {
     fetchInitialData();
+
+    // Auto-poll tables and menu availability every 10 seconds so cashier stock changes sync in real-time
+    const pollInterval = setInterval(() => {
+      fetchTables();
+      fetchMenuOnly();
+    }, 10000);
+
+    return () => clearInterval(pollInterval);
   }, [slug]);
 
   const fetchInitialData = async () => {
@@ -109,6 +133,14 @@ const PublicWaiter = () => {
   };
 
   const addToCart = (dish: any) => {
+    if (dish.isAvailable === false) {
+      toast({ 
+        title: 'Item OVER', 
+        description: `"${dish.name}" is marked OVER (Out of Stock) by cashier and cannot be ordered.`, 
+        variant: 'destructive' 
+      });
+      return;
+    }
     const existing = cart.find(item => item.dishId === dish._id);
     if (existing) {
       setCart(cart.map(item => item.dishId === dish._id ? { ...item, quantity: item.quantity + 1 } : item));
@@ -128,6 +160,21 @@ const PublicWaiter = () => {
 
   const placeOrder = async () => {
     if (cart.length === 0 || !activeTable) return;
+
+    // Check if any items in cart were marked OVER (out of stock)
+    const unavailableInCart = cart.find(item => {
+      const liveDish = dishes.find(d => d._id === item.dishId);
+      return liveDish && liveDish.isAvailable === false;
+    });
+    if (unavailableInCart) {
+      toast({
+        title: 'Cannot place order: Item is OVER',
+        description: `"${unavailableInCart.name}" is marked OVER (Out of Stock). Please remove it from the cart.`,
+        variant: 'destructive'
+      });
+      return;
+    }
+
     const now = Date.now();
     if (isSubmittingRef.current || now - lastSubmitTimeRef.current < 1500) return;
     isSubmittingRef.current = true;
@@ -354,34 +401,56 @@ const PublicWaiter = () => {
                 {filteredDishes.map(dish => {
                   const cartItem = cart.find(item => item.dishId === dish._id);
                   const qty = cartItem ? cartItem.quantity : 0;
+                  const isAvailable = dish.isAvailable !== false;
 
                   return (
                     <Card 
                       key={dish._id} 
-                      className={`cursor-pointer transition-all flex flex-col shadow-sm rounded-xl border shrink-0 min-h-[170px] md:min-h-[210px] ${
-                        qty > 0 
-                          ? 'border-rose-400 ring-2 ring-rose-500/20 bg-rose-50/10' 
-                          : 'border-gray-200 hover:border-gray-300'
+                      className={`transition-all flex flex-col shadow-sm rounded-xl border shrink-0 min-h-[170px] md:min-h-[210px] relative overflow-hidden ${
+                        !isAvailable
+                          ? 'border-red-300 bg-red-50/25 opacity-80 cursor-not-allowed select-none'
+                          : qty > 0 
+                            ? 'cursor-pointer border-rose-400 ring-2 ring-rose-500/20 bg-rose-50/10' 
+                            : 'cursor-pointer border-gray-200 hover:border-gray-300'
                       }`} 
                       onClick={() => {
+                        if (!isAvailable) {
+                          toast({ 
+                            title: 'Item OVER', 
+                            description: `"${dish.name}" is marked as OVER (Out of Stock) by cashier and cannot be ordered.`, 
+                            variant: 'destructive' 
+                          });
+                          return;
+                        }
                         if (qty === 0) {
                           addToCart(dish);
                         }
                       }}
                     >
-                      <div className="relative h-24 md:h-32 shrink-0 bg-gray-100 w-full rounded-t-xl">
+                      <div className="relative h-24 md:h-32 shrink-0 bg-gray-100 w-full rounded-t-xl overflow-hidden">
                         <img
                           src={getDishImage(dish)}
                           alt={dish.name}
                           loading="lazy"
-                          className="w-full h-full object-cover rounded-t-xl transition-transform duration-300 hover:scale-105"
+                          className={`w-full h-full object-cover rounded-t-xl transition-transform duration-300 ${!isAvailable ? 'grayscale contrast-75' : 'hover:scale-105'}`}
                           onError={(e) => {
                             const target = e.currentTarget;
                             target.onerror = null;
                             target.src = getCategoryFallbackImage(getDishCategoryName(dish));
                           }}
                         />
-                        {qty > 0 && (
+                        {/* Prominent OVER Badge Overlay when Out of Stock */}
+                        {!isAvailable && (
+                          <div className="absolute inset-0 bg-black/60 backdrop-blur-[1px] flex flex-col items-center justify-center p-2 z-10 select-none">
+                            <span className="bg-red-600 text-white font-black text-sm md:text-base px-3 py-1 rounded shadow-lg tracking-widest border border-white uppercase animate-pulse">
+                              OVER
+                            </span>
+                            <span className="text-[10px] text-white/90 font-bold mt-1 tracking-wider uppercase">
+                              OUT OF STOCK
+                            </span>
+                          </div>
+                        )}
+                        {isAvailable && qty > 0 && (
                           <div 
                             className="absolute -bottom-3.5 left-1/2 -translate-x-1/2 w-[85%] max-w-[130px] z-10"
                             onClick={(e) => e.stopPropagation()}
@@ -417,14 +486,18 @@ const PublicWaiter = () => {
                         )}
                       </div>
                       <CardContent className={`p-3 flex flex-col flex-1 ${qty > 0 ? 'pt-5' : ''}`}>
-                        <h3 className="font-semibold text-gray-900 leading-tight mb-1 text-sm md:text-base">{dish.name}</h3>
+                        <h3 className={`font-semibold leading-tight mb-1 text-sm md:text-base ${!isAvailable ? 'text-gray-500 line-through' : 'text-gray-900'}`}>{dish.name}</h3>
                         <div className="flex items-center justify-between mt-auto pt-2">
-                          <p className="text-primary font-bold text-sm md:text-base">₹{dish.price}</p>
-                          {qty === 0 && (
+                          <p className={`font-bold text-sm md:text-base ${!isAvailable ? 'text-gray-400' : 'text-primary'}`}>₹{dish.price}</p>
+                          {!isAvailable ? (
+                            <span className="text-[11px] font-black text-white bg-red-600 px-2.5 py-0.5 rounded shadow-sm tracking-wider uppercase">
+                              OVER
+                            </span>
+                          ) : qty === 0 ? (
                             <span className="text-[11px] font-bold text-gray-500 bg-gray-100 px-2 py-1 rounded-md border border-gray-200">
                               + ADD
                             </span>
-                          )}
+                          ) : null}
                         </div>
                       </CardContent>
                     </Card>

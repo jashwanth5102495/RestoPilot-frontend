@@ -716,38 +716,70 @@ export default function PublicBilling() {
                   {filteredDishes.map(dish => {
                     const cartItem = cart.find(item => item.dish._id === dish._id);
                     const quantity = cartItem ? cartItem.quantity : 0;
+                    const isAvailable = dish.isAvailable !== false;
                     return (
                       <Card 
                         key={dish._id} 
-                        className={`hover:border-primary/50 transition-colors group overflow-hidden flex flex-col justify-between relative ${!dish.isAvailable ? 'opacity-50 grayscale' : ''}`}
+                        className={`hover:border-primary/50 transition-all group overflow-hidden flex flex-col justify-between relative ${!isAvailable ? 'border-red-400 bg-red-50/30' : 'border-gray-200'}`}
                       >
-                        <button 
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            const toggleAvailability = async () => {
-                              try {
-                                const newStatus = !dish.isAvailable;
-                                await api.patch(`/public/billing/${slug}/dishes/${dish._id}/availability`, { isAvailable: newStatus });
-                                setDishes(prev => prev.map(d => d._id === dish._id ? { ...d, isAvailable: newStatus } : d));
-                                toast({ title: newStatus ? 'Dish is now available' : 'Dish marked as out of stock' });
-                              } catch (err) {
-                                toast({ title: 'Failed to update dish', variant: 'destructive' });
-                              }
-                            };
-                            toggleAvailability();
-                          }}
-                          className="absolute top-2 right-2 w-6 h-6 flex items-center justify-center rounded-full bg-white shadow-sm border border-gray-200 text-gray-500 hover:bg-gray-100 z-10"
-                          title={dish.isAvailable ? "Mark as Out of Stock" : "Mark as Available"}
-                        >
-                          <span className="font-serif italic text-xs font-bold">i</span>
-                        </button>
-                        <CardContent className="p-3 flex-1 pt-6">
-                          <p className="text-xs text-primary font-medium mb-1">{dish.categoryId?.name}</p>
+                        <CardContent className="p-3 flex-1">
+                          <div className="flex items-center justify-between gap-1.5 mb-1.5">
+                            <p className="text-xs text-primary font-medium truncate">{dish.categoryId?.name}</p>
+                            {/* Red / Green ON-OFF Switch Button */}
+                            <button 
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                const toggleAvailability = async () => {
+                                  const newStatus = !isAvailable;
+                                  // Optimistic local state update
+                                  setDishes(prev => prev.map(d => d._id === dish._id ? { ...d, isAvailable: newStatus } : d));
+                                  try {
+                                    await api.patch(`/public/billing/${slug}/dishes/${dish._id}/availability`, { isAvailable: newStatus });
+                                    toast({ 
+                                      title: newStatus ? 'Dish IN STOCK (ON)' : 'Dish OUT OF STOCK / OVER (OFF)',
+                                      description: `${dish.name} is now ${newStatus ? 'available for orders' : 'marked OVER and blocked in waiter POS'}.`
+                                    });
+                                  } catch (err) {
+                                    // Revert on failure
+                                    setDishes(prev => prev.map(d => d._id === dish._id ? { ...d, isAvailable: isAvailable } : d));
+                                    toast({ title: 'Failed to update dish availability', variant: 'destructive' });
+                                  }
+                                };
+                                toggleAvailability();
+                              }}
+                              className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-extrabold tracking-wide transition-all shadow-sm select-none cursor-pointer border ${
+                                isAvailable 
+                                  ? 'bg-emerald-600 hover:bg-emerald-700 text-white border-emerald-700' 
+                                  : 'bg-red-600 hover:bg-red-700 text-white border-red-700 ring-2 ring-red-300'
+                              }`}
+                              title={isAvailable ? "Dish is ON (In Stock) - Click to mark OFF (OVER / Out of Stock)" : "Dish is OFF (OVER) - Click to turn ON (In Stock)"}
+                            >
+                              <span className={`w-1.5 h-1.5 rounded-full ${isAvailable ? 'bg-white' : 'bg-white'}`} />
+                              <span>{isAvailable ? 'ON' : 'OVER'}</span>
+                            </button>
+                          </div>
                           <h3 className="font-semibold text-gray-900 leading-tight mb-1">{dish.name}</h3>
-                          <p className="font-bold text-gray-900">₹{dish.price}</p>
+                          <div className="flex items-center justify-between">
+                            <p className="font-bold text-gray-900">₹{dish.price}</p>
+                            {!isAvailable && (
+                              <span className="text-[10px] font-black text-red-600 bg-red-100 border border-red-200 px-1.5 py-0.5 rounded">
+                                OVER
+                              </span>
+                            )}
+                          </div>
                         </CardContent>
                         <div className="p-3 pt-0">
-                          {quantity === 0 ? (
+                          {!isAvailable ? (
+                            <Button 
+                              size="sm" 
+                              variant="outline" 
+                              disabled
+                              className="w-full text-xs font-bold h-8 border-red-200 bg-red-50 text-red-600 cursor-not-allowed opacity-80"
+                            >
+                              OVER (OUT OF STOCK)
+                            </Button>
+                          ) : quantity === 0 ? (
                             <Button 
                               size="sm" 
                               variant="outline" 

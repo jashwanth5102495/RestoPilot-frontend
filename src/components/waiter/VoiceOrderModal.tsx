@@ -111,6 +111,7 @@ interface PreparedDish {
 function buildPreparedDishes(allDishes: any[]): PreparedDish[] {
   const prepared: PreparedDish[] = [];
   for (const dish of allDishes) {
+    if (dish.isAvailable === false) continue; // Skip out-of-stock dishes marked OVER
     const rawName = dish.name || '';
     const variants = [rawName];
     // Strip parentheses e.g. "Chaklli Chicken (Daba Special)" -> "Chaklli Chicken"
