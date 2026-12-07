@@ -20,7 +20,9 @@ import {
   CupSoda,
   UtensilsCrossed,
   Globe,
-  ShoppingBag
+  ShoppingBag,
+  Send,
+  Loader2
 } from "lucide-react"
 import { useToast } from "@/hooks/use-toast"
 import { printReceipt } from '@/lib/printReceipt'
@@ -38,6 +40,8 @@ export default function HistoryTab({ slug, restaurantData }: HistoryTabProps) {
   const [sourceFilter, setSourceFilter] = useState<'ALL' | 'POS' | 'DRINKS' | 'TABLES' | 'ONLINE'>('ALL')
   const [selectedBill, setSelectedBill] = useState<any | null>(null)
   const [isDetailModalOpen, setIsDetailModalOpen] = useState(false)
+  const [whatsAppPhone, setWhatsAppPhone] = useState('')
+  const [sendingWhatsApp, setSendingWhatsApp] = useState(false)
 
   const fetchHistory = async (silent = false) => {
     if (!silent) setLoading(true)
@@ -120,6 +124,38 @@ export default function HistoryTab({ slug, restaurantData }: HistoryTabProps) {
         description: 'Unable to trigger print receipt. Please check printer settings.',
         variant: 'destructive'
       })
+    }
+  }
+
+  const handleSendBillWhatsApp = async (bill: any) => {
+    const phone = whatsAppPhone.trim()
+    if (!phone) {
+      toast({
+        title: 'WhatsApp Number Required',
+        description: 'Please enter the customer WhatsApp number.',
+        variant: 'destructive'
+      })
+      return
+    }
+    setSendingWhatsApp(true)
+    try {
+      const res = await api.post(`/public/billing/${slug}/send-bill-whatsapp`, {
+        phone,
+        billId: bill.billId,
+        orderId: bill.orderId
+      })
+      toast({
+        title: 'Bill Sent to WhatsApp!',
+        description: res.data?.message || `Receipt sent to ${phone}.`
+      })
+    } catch (err: any) {
+      toast({
+        title: 'Failed to Send WhatsApp Bill',
+        description: err.response?.data?.message || 'Make sure WhatsApp is linked via QR code in the Notifications tab.',
+        variant: 'destructive'
+      })
+    } finally {
+      setSendingWhatsApp(false)
     }
   }
 
@@ -330,6 +366,7 @@ export default function HistoryTab({ slug, restaurantData }: HistoryTabProps) {
                         size="sm"
                         onClick={() => {
                           setSelectedBill(bill)
+                          setWhatsAppPhone(bill.customerInfo?.phone || '')
                           setIsDetailModalOpen(true)
                         }}
                         className="gap-1.5 text-xs h-9 border-gray-300 hover:bg-gray-100 text-gray-700"
@@ -480,27 +517,52 @@ export default function HistoryTab({ slug, restaurantData }: HistoryTabProps) {
             </div>
 
             {/* Modal Footer */}
-            <div className="p-4 border-t border-gray-200 bg-gray-50 flex items-center justify-end gap-2">
-              <Button 
-                variant="outline" 
-                size="sm" 
-                onClick={() => setIsDetailModalOpen(false)}
-                className="h-9 px-4"
-              >
-                Close
-              </Button>
-              <Button 
-                variant="default" 
-                size="sm" 
-                onClick={() => {
-                  handlePrintBill(selectedBill)
-                  setIsDetailModalOpen(false)
-                }}
-                className="gap-2 h-9 px-5 font-bold shadow-md bg-primary hover:bg-primary/90 text-white"
-              >
-                <Printer className="w-4 h-4" />
-                Print Receipt
-              </Button>
+            <div className="p-4 border-t border-gray-200 bg-gray-50 space-y-3">
+              <div className="p-2.5 rounded-xl border border-emerald-200 bg-emerald-50/70 space-y-1.5">
+                <p className="text-[11px] font-semibold text-emerald-900">
+                  Printer not working? Send bill to customer WhatsApp:
+                </p>
+                <div className="flex gap-2">
+                  <Input
+                    placeholder="Customer WhatsApp No. (e.g. 9876543210)"
+                    value={whatsAppPhone}
+                    onChange={(e) => setWhatsAppPhone(e.target.value)}
+                    className="h-8 text-xs bg-white"
+                  />
+                  <Button
+                    type="button"
+                    size="sm"
+                    disabled={sendingWhatsApp}
+                    onClick={() => handleSendBillWhatsApp(selectedBill)}
+                    className="h-8 px-3 text-xs bg-emerald-600 hover:bg-emerald-700 text-white shrink-0 gap-1.5 font-semibold"
+                  >
+                    {sendingWhatsApp ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Send className="w-3.5 h-3.5" />}
+                    Send Bill to WhatsApp
+                  </Button>
+                </div>
+              </div>
+              <div className="flex items-center justify-end gap-2">
+                <Button 
+                  variant="outline" 
+                  size="sm" 
+                  onClick={() => setIsDetailModalOpen(false)}
+                  className="h-9 px-4"
+                >
+                  Close
+                </Button>
+                <Button 
+                  variant="default" 
+                  size="sm" 
+                  onClick={() => {
+                    handlePrintBill(selectedBill)
+                    setIsDetailModalOpen(false)
+                  }}
+                  className="gap-2 h-9 px-5 font-bold shadow-md bg-primary hover:bg-primary/90 text-white"
+                >
+                  <Printer className="w-4 h-4" />
+                  Print Receipt
+                </Button>
+              </div>
             </div>
           </div>
         </div>

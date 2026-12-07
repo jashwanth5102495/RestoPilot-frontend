@@ -5,7 +5,7 @@ import { Card, CardContent } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Badge } from "@/components/ui/badge"
-import { Search, Plus, Minus, Trash2, CreditCard, Banknote, Smartphone, ShoppingBag, Loader2, UtensilsCrossed, RefreshCw, Globe, MapPin, Phone, User, Printer, QrCode, CupSoda, History } from "lucide-react"
+import { Search, Plus, Minus, Trash2, CreditCard, Banknote, Smartphone, ShoppingBag, Loader2, UtensilsCrossed, RefreshCw, Globe, MapPin, Phone, User, Printer, QrCode, CupSoda, History, Send, X } from "lucide-react"
 import { useToast } from "@/hooks/use-toast"
 import { printReceipt } from '@/lib/printReceipt'
 import HistoryTab from '@/components/billing/HistoryTab'
@@ -49,6 +49,16 @@ export default function PublicBilling() {
   // Customer states
   const [customerName, setCustomerName] = useState('')
   const [customerPhone, setCustomerPhone] = useState('')
+  const [whatsAppPhone, setWhatsAppPhone] = useState('')
+  const [isSendingWhatsApp, setIsSendingWhatsApp] = useState(false)
+  const [isAdjustingItem, setIsAdjustingItem] = useState(false)
+  const [lastGeneratedBill, setLastGeneratedBill] = useState<{
+    orderId?: string
+    billId?: string
+    label: string
+    total: number
+    orderData?: any
+  } | null>(null)
   const [error, setError] = useState<string | null>(null)
   const prevBillRequestsRef = useRef<Set<string>>(new Set())
   const isSubmittingRef = useRef(false)
@@ -173,6 +183,117 @@ export default function PublicBilling() {
   }, [slug])
 
 
+  const withTableDetails = (orderData: any, table: any = selectedTable) => {
+    if (!orderData) return orderData
+    if (!table) return orderData
+    return {
+      ...orderData,
+      tableName: orderData.tableName || table.name || (table.tableNumber !== undefined ? `Table ${table.tableNumber}` : ''),
+      tableNumber: orderData.tableNumber ?? table.tableNumber,
+    }
+  }
+
+  const handleAdjustTableItem = async (item: any, quantityChange: number, removeAll = false) => {
+    if (!selectedTable || isAdjustingItem) return
+    setIsAdjustingItem(true)
+    try {
+      const res = await api.patch(`/public/billing/${slug}/tables/${selectedTable._id}/items`, {
+        dishId: item.dishId,
+        dishName: item.dishName,
+        quantityChange,
+        removeAll,
+      })
+      const updatedOrder = res.data?.data
+      if (updatedOrder) {
+        setActiveOrders(prev => prev.map(o => (o._id === updatedOrder._id || o.tableId === selectedTable._id) ? updatedOrder : o))
+      }
+      toast({
+        title: removeAll || Number(item.quantity || 1) + quantityChange <= 0 ? 'Dish Removed from Bill' : 'Quantity Updated',
+        description: `${item.dishName} updated on ${selectedTable.name || `Table ${selectedTable.tableNumber}`}.`,
+      })
+    } catch (err: any) {
+      toast({
+        title: 'Failed to update item',
+        description: err.response?.data?.message || 'Could not update table order item',
+        variant: 'destructive',
+      })
+    } finally {
+      setIsAdjustingItem(false)
+    }
+  }
+
+  const handleAdjustQrItem = async (item: any, quantityChange: number, removeAll = false) => {
+    if (!selectedQrOrder || isAdjustingItem) return
+    setIsAdjustingItem(true)
+    try {
+      const res = await api.patch(`/public/billing/${slug}/qr-table-orders/${selectedQrOrder._id}/items`, {
+        dishId: item.dishId,
+        dishName: item.dishName,
+        quantityChange,
+        removeAll,
+      })
+      const updatedOrder = res.data?.data
+      if (updatedOrder) {
+        const merged = { ...updatedOrder, tableId: selectedQrOrder.tableId }
+        setSelectedQrOrder(merged)
+        setQrTableOrders(prev => prev.map(o => o._id === updatedOrder._id ? merged : o))
+      }
+      toast({
+        title: removeAll || Number(item.quantity || 1) + quantityChange <= 0 ? 'Dish Removed from Bill' : 'Quantity Updated',
+        description: `${item.dishName} updated on QR order.`,
+      })
+    } catch (err: any) {
+      toast({
+        title: 'Failed to update item',
+        description: err.response?.data?.message || 'Could not update QR order item',
+        variant: 'destructive',
+      })
+    } finally {
+      setIsAdjustingItem(false)
+    }
+  }
+
+  const handleSendBillWhatsApp = async (target: { orderId?: string; billId?: string }, phoneOverride?: string) => {
+    const phone = (phoneOverride ?? whatsAppPhone).trim()
+    if (!phone) {
+      toast({
+        title: 'WhatsApp Number Required',
+        description: 'Please enter the customer WhatsApp number.',
+        variant: 'destructive',
+      })
+      return
+    }
+    if (!target.orderId && !target.billId) {
+      toast({
+        title: 'No Bill Selected',
+        description: 'Generate or select a bill first.',
+        variant: 'destructive',
+      })
+      return
+    }
+
+    setIsSendingWhatsApp(true)
+    try {
+      const res = await api.post(`/public/billing/${slug}/send-bill-whatsapp`, {
+        phone,
+        orderId: target.orderId,
+        billId: target.billId,
+      })
+      toast({
+        title: 'Bill Sent to WhatsApp!',
+        description: res.data?.message || `Receipt sent to ${phone}.`,
+      })
+    } catch (err: any) {
+      toast({
+        title: 'Failed to Send WhatsApp Bill',
+        description: err.response?.data?.message || 'Make sure WhatsApp is linked via QR code in the Notifications tab.',
+        variant: 'destructive',
+      })
+    } finally {
+      setIsSendingWhatsApp(false)
+    }
+  }
+
   const handleGenerateWaiterBill = async () => {
     if (!selectedTable) return
     const order = activeOrders.find(o => o.tableId === selectedTable._id)
@@ -188,9 +309,16 @@ export default function PublicBilling() {
       const res = await api.post(`/public/billing/${slug}/tables/${selectedTable._id}/generate-bill`)
       toast({ title: 'Bill Generated', description: 'The waiter can now settle the bill.' })
       
-      // Auto-print receipt on first bill generation
+      // Auto-print receipt on first bill generation (with table number attached)
       if (res.data?.data) {
-        printReceipt(res.data.data, restaurantData?.name, restaurantData?.address, restaurantData?.phone, restaurantData?.gstNumber)
+        const printableOrder = withTableDetails(res.data.data, selectedTable)
+        printReceipt(printableOrder, restaurantData?.name, restaurantData?.address, restaurantData?.phone, restaurantData?.gstNumber)
+        setLastGeneratedBill({
+          orderId: printableOrder._id,
+          label: `${printableOrder.tableName || selectedTable.name} • ${printableOrder.orderNumber}`,
+          total: Number(printableOrder.total || 0),
+          orderData: printableOrder,
+        })
       }
       
       refreshTables()
@@ -272,6 +400,17 @@ export default function PublicBilling() {
       
       printReceipt(response.data.data.order, restaurantData?.name, restaurantData?.address, restaurantData?.phone, restaurantData?.gstNumber)
 
+      setLastGeneratedBill({
+        orderId: response.data.data.order?._id,
+        billId: response.data.data.bill?._id,
+        label: `Bill ${billNumber}`,
+        total: Number(response.data.data.order?.total || total || 0),
+        orderData: response.data.data.order,
+      })
+      if (customerPhone.trim()) {
+        setWhatsAppPhone(customerPhone.trim())
+      }
+
       setCart([])
       setCustomerName('')
       setCustomerPhone('')
@@ -327,10 +466,17 @@ export default function PublicBilling() {
         title: "Table Settled",
         description: `Order for ${selectedTable.name} completed successfully.`,
       })
+      const settledOrder = withTableDetails(res.data.data, selectedTable)
       // Only auto-print upon settlement if it was NOT already printed during "Generate Bill for Waiter"
       if (!billAlreadyPrinted) {
-        printReceipt(res.data.data, restaurantData?.name, restaurantData?.address, restaurantData?.phone, restaurantData?.gstNumber)
+        printReceipt(settledOrder, restaurantData?.name, restaurantData?.address, restaurantData?.phone, restaurantData?.gstNumber)
       }
+      setLastGeneratedBill({
+        orderId: settledOrder?._id,
+        label: `${settledOrder?.tableName || selectedTable.name} • ${settledOrder?.orderNumber || ''}`,
+        total: Number(settledOrder?.total || 0),
+        orderData: settledOrder,
+      })
       setSelectedTable(null)
       refreshTables()
     } catch (err: any) {
@@ -1159,16 +1305,49 @@ export default function PublicBilling() {
                     <ShoppingBag className="w-12 h-12 mb-4 text-gray-200" />
                     <p>Please select an occupied table.</p>
                   </div>
+                ) : (getTableOrder(selectedTable._id)?.items?.length || 0) === 0 ? (
+                  <div className="h-full flex flex-col items-center justify-center text-gray-400 min-h-[200px]">
+                    <ShoppingBag className="w-12 h-12 mb-4 text-gray-200" />
+                    <p>No items left on this table bill.</p>
+                  </div>
                 ) : (
-                  getTableOrder(selectedTable._id)?.items.map((item: any, i: number) => (
-                    <div key={i} className="flex items-center justify-between">
-                      <div className="flex-1 min-w-0 pr-2">
-                        <h4 className="font-medium text-sm text-gray-900 truncate">{item.dishName}</h4>
-                        <p className="text-sm text-gray-500">₹{item.unitPrice} × {item.quantity}</p>
+                  getTableOrder(selectedTable._id)?.items.map((item: any, i: number) => {
+                    const tableOrd = getTableOrder(selectedTable._id)
+                    const canEdit = tableOrd && tableOrd.orderStatus !== 'COMPLETED' && tableOrd.orderStatus !== 'CANCELLED'
+                    return (
+                      <div key={item.dishId || i} className="flex items-center justify-between gap-2">
+                        <div className="flex-1 min-w-0 pr-1">
+                          <h4 className="font-medium text-sm text-gray-900 truncate">{item.dishName}</h4>
+                          <p className="text-sm text-gray-500">₹{item.unitPrice} × {item.quantity}</p>
+                        </div>
+                        <div className="flex items-center gap-2 shrink-0">
+                          <span className="font-semibold text-sm">₹{Number(item.lineTotal).toFixed(2)}</span>
+                          {canEdit && (
+                            <div className="flex items-center bg-gray-100 rounded-md border border-gray-200">
+                              <button
+                                type="button"
+                                disabled={isAdjustingItem}
+                                onClick={() => handleAdjustTableItem(item, -1, false)}
+                                className="p-1 hover:bg-gray-200 rounded-l-md text-gray-600 transition-colors disabled:opacity-50"
+                                title="Reduce quantity by 1"
+                              >
+                                <Minus className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                disabled={isAdjustingItem}
+                                onClick={() => handleAdjustTableItem(item, -Number(item.quantity || 1), true)}
+                                className="p-1 hover:bg-red-100 rounded-r-md text-red-500 transition-colors disabled:opacity-50"
+                                title="Remove dish from bill"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          )}
+                        </div>
                       </div>
-                      <span className="font-semibold text-sm">₹{item.lineTotal}</span>
-                    </div>
-                  ))
+                    )
+                  })
                 )
               ) : activeTab === 'QR_TABLES' ? (
                 !selectedQrOrder ? (
@@ -1177,15 +1356,42 @@ export default function PublicBilling() {
                     <p>Please select a QR table order to view details.</p>
                   </div>
                 ) : (
-                  selectedQrOrder.items?.map((item: any, i: number) => (
-                    <div key={i} className="flex items-center justify-between">
-                      <div className="flex-1 min-w-0 pr-2">
-                        <h4 className="font-medium text-sm text-gray-900 truncate">{item.dishName}</h4>
-                        <p className="text-sm text-gray-500">₹{item.unitPrice} × {item.quantity}</p>
+                  selectedQrOrder.items?.map((item: any, i: number) => {
+                    const canEditQr = selectedQrOrder.orderStatus !== 'COMPLETED' && selectedQrOrder.orderStatus !== 'CANCELLED'
+                    return (
+                      <div key={item.dishId || i} className="flex items-center justify-between gap-2">
+                        <div className="flex-1 min-w-0 pr-1">
+                          <h4 className="font-medium text-sm text-gray-900 truncate">{item.dishName}</h4>
+                          <p className="text-sm text-gray-500">₹{item.unitPrice} × {item.quantity}</p>
+                        </div>
+                        <div className="flex items-center gap-2 shrink-0">
+                          <span className="font-semibold text-sm">₹{Number(item.lineTotal).toFixed(2)}</span>
+                          {canEditQr && (
+                            <div className="flex items-center bg-gray-100 rounded-md border border-gray-200">
+                              <button
+                                type="button"
+                                disabled={isAdjustingItem}
+                                onClick={() => handleAdjustQrItem(item, -1, false)}
+                                className="p-1 hover:bg-gray-200 rounded-l-md text-gray-600 transition-colors disabled:opacity-50"
+                                title="Reduce quantity by 1"
+                              >
+                                <Minus className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                disabled={isAdjustingItem}
+                                onClick={() => handleAdjustQrItem(item, -Number(item.quantity || 1), true)}
+                                className="p-1 hover:bg-red-100 rounded-r-md text-red-500 transition-colors disabled:opacity-50"
+                                title="Remove dish from bill"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          )}
+                        </div>
                       </div>
-                      <span className="font-semibold text-sm">₹{Number(item.lineTotal).toFixed(2)}</span>
-                    </div>
-                  ))
+                    )
+                  })
                 )
               ) : (
                 /* Online tab items */
@@ -1304,11 +1510,13 @@ export default function PublicBilling() {
 
               <div className="flex flex-col gap-2 pt-2">
                 {activeTab === 'FAST_BILLING' ? (
-                  <div className="flex gap-2">
-                    <Button variant="outline" className="w-1/3" onClick={() => { setCart([]); setCustomerName(''); setCustomerPhone(''); }}>Clear</Button>
-                    <Button className="flex-1 font-semibold text-base shadow-md" onClick={handleGenerateBill} disabled={cart.length === 0 || isProcessing}>
-                      {isProcessing ? <Loader2 className="w-5 h-5 animate-spin" /> : 'Generate Bill'}
-                    </Button>
+                  <div className="space-y-2">
+                    <div className="flex gap-2">
+                      <Button variant="outline" className="w-1/3" onClick={() => { setCart([]); setCustomerName(''); setCustomerPhone(''); }}>Clear</Button>
+                      <Button className="flex-1 font-semibold text-base shadow-md" onClick={handleGenerateBill} disabled={cart.length === 0 || isProcessing}>
+                        {isProcessing ? <Loader2 className="w-5 h-5 animate-spin" /> : 'Generate Bill'}
+                      </Button>
+                    </div>
                   </div>
                 ) : activeTab === 'TABLES' ? (
                   <div className="space-y-2 w-full">
@@ -1328,7 +1536,7 @@ export default function PublicBilling() {
                             onClick={() => {
                               const order = getTableOrder(selectedTable._id)
                               if (order) {
-                                printReceipt(order, restaurantData?.name, restaurantData?.address, restaurantData?.phone, restaurantData?.gstNumber)
+                                printReceipt(withTableDetails(order, selectedTable), restaurantData?.name, restaurantData?.address, restaurantData?.phone, restaurantData?.gstNumber)
                               }
                             }}
                           >
@@ -1336,6 +1544,29 @@ export default function PublicBilling() {
                           </Button>
                         )}
                       </>
+                    )}
+                    {selectedTable && getTableOrder(selectedTable._id) && (
+                      <div className="p-2.5 rounded-lg border border-emerald-200 bg-emerald-50/70 space-y-2">
+                        <p className="text-[11px] font-semibold text-emerald-900">Printer not working? Send bill to customer WhatsApp:</p>
+                        <div className="flex gap-1.5">
+                          <Input
+                            placeholder="Customer WhatsApp No."
+                            value={whatsAppPhone}
+                            onChange={(e) => setWhatsAppPhone(e.target.value)}
+                            className="h-8 text-xs bg-white"
+                          />
+                          <Button
+                            type="button"
+                            size="sm"
+                            disabled={isSendingWhatsApp}
+                            onClick={() => handleSendBillWhatsApp({ orderId: getTableOrder(selectedTable._id)?._id })}
+                            className="h-8 px-2.5 text-xs bg-emerald-600 hover:bg-emerald-700 text-white shrink-0 gap-1"
+                          >
+                            {isSendingWhatsApp ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Send className="w-3.5 h-3.5" />}
+                            Send Bill to WhatsApp
+                          </Button>
+                        </div>
+                      </div>
                     )}
                   </div>
                 ) : activeTab === 'QR_TABLES' ? (
@@ -1349,13 +1580,36 @@ export default function PublicBilling() {
                       {isProcessing ? <Loader2 className="w-5 h-5 animate-spin" /> : 'Settle & Print Bill'}
                     </Button>
                     {selectedQrOrder && (
-                      <Button 
-                        variant="outline" 
-                        className="w-full gap-2 text-gray-700" 
-                        onClick={() => printReceipt(selectedQrOrder, restaurantData?.name, restaurantData?.address, restaurantData?.phone, restaurantData?.gstNumber)}
-                      >
-                        <Printer className="w-4 h-4" /> Print Bill
-                      </Button>
+                      <>
+                        <Button 
+                          variant="outline" 
+                          className="w-full gap-2 text-gray-700" 
+                          onClick={() => printReceipt(selectedQrOrder, restaurantData?.name, restaurantData?.address, restaurantData?.phone, restaurantData?.gstNumber)}
+                        >
+                          <Printer className="w-4 h-4" /> Print Bill
+                        </Button>
+                        <div className="p-2.5 rounded-lg border border-emerald-200 bg-emerald-50/70 space-y-2">
+                          <p className="text-[11px] font-semibold text-emerald-900">Send bill to customer WhatsApp:</p>
+                          <div className="flex gap-1.5">
+                            <Input
+                              placeholder="Customer WhatsApp No."
+                              value={whatsAppPhone}
+                              onChange={(e) => setWhatsAppPhone(e.target.value)}
+                              className="h-8 text-xs bg-white"
+                            />
+                            <Button
+                              type="button"
+                              size="sm"
+                              disabled={isSendingWhatsApp}
+                              onClick={() => handleSendBillWhatsApp({ orderId: selectedQrOrder._id })}
+                              className="h-8 px-2.5 text-xs bg-emerald-600 hover:bg-emerald-700 text-white shrink-0 gap-1"
+                            >
+                              {isSendingWhatsApp ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Send className="w-3.5 h-3.5" />}
+                              Send Bill to WhatsApp
+                            </Button>
+                          </div>
+                        </div>
+                      </>
                     )}
                   </div>
                 ) : (
@@ -1395,14 +1649,85 @@ export default function PublicBilling() {
                       {isProcessing ? <Loader2 className="w-5 h-5 animate-spin" /> : 'Settle & Print Bill'}
                     </Button>
                     {selectedOnlineOrder && (
-                      <Button 
-                        variant="outline" 
-                        className="w-full gap-2 text-gray-700" 
-                        onClick={() => printReceipt(selectedOnlineOrder, restaurantData?.name, restaurantData?.address, restaurantData?.phone, restaurantData?.gstNumber)}
-                      >
-                        <Printer className="w-4 h-4" /> Print Bill
-                      </Button>
+                      <>
+                        <Button 
+                          variant="outline" 
+                          className="w-full gap-2 text-gray-700" 
+                          onClick={() => printReceipt(selectedOnlineOrder, restaurantData?.name, restaurantData?.address, restaurantData?.phone, restaurantData?.gstNumber)}
+                        >
+                          <Printer className="w-4 h-4" /> Print Bill
+                        </Button>
+                        <div className="p-2.5 rounded-lg border border-emerald-200 bg-emerald-50/70 space-y-2">
+                          <p className="text-[11px] font-semibold text-emerald-900">Send bill to customer WhatsApp:</p>
+                          <div className="flex gap-1.5">
+                            <Input
+                              placeholder="Customer WhatsApp No."
+                              value={whatsAppPhone || selectedOnlineOrder.customerInfo?.phone || ''}
+                              onChange={(e) => setWhatsAppPhone(e.target.value)}
+                              className="h-8 text-xs bg-white"
+                            />
+                            <Button
+                              type="button"
+                              size="sm"
+                              disabled={isSendingWhatsApp}
+                              onClick={() => handleSendBillWhatsApp({ orderId: selectedOnlineOrder._id }, (whatsAppPhone || selectedOnlineOrder.customerInfo?.phone || '').trim())}
+                              className="h-8 px-2.5 text-xs bg-emerald-600 hover:bg-emerald-700 text-white shrink-0 gap-1"
+                            >
+                              {isSendingWhatsApp ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Send className="w-3.5 h-3.5" />}
+                              Send Bill to WhatsApp
+                            </Button>
+                          </div>
+                        </div>
+                      </>
                     )}
+                  </div>
+                )}
+
+                {lastGeneratedBill && (
+                  <div className="mt-2 p-2.5 rounded-lg border border-emerald-300 bg-emerald-50 space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-bold text-emerald-950 truncate">
+                        Last Bill: {lastGeneratedBill.label} (₹{lastGeneratedBill.total.toFixed(2)})
+                      </span>
+                      <div className="flex items-center gap-1 shrink-0">
+                        {lastGeneratedBill.orderData && (
+                          <button
+                            type="button"
+                            onClick={() => printReceipt(lastGeneratedBill.orderData, restaurantData?.name, restaurantData?.address, restaurantData?.phone, restaurantData?.gstNumber)}
+                            className="text-[10px] font-semibold text-gray-700 hover:text-gray-900 underline px-1"
+                            title="Reprint last bill"
+                          >
+                            Reprint
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => setLastGeneratedBill(null)}
+                          className="text-gray-400 hover:text-gray-600 p-0.5"
+                          title="Dismiss"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                    <div className="flex gap-1.5">
+                      <Input
+                        placeholder="Customer WhatsApp No."
+                        value={whatsAppPhone}
+                        onChange={(e) => setWhatsAppPhone(e.target.value)}
+                        className="h-8 text-xs bg-white"
+                      />
+                      <Button
+                        type="button"
+                        size="sm"
+                        disabled={isSendingWhatsApp}
+                        onClick={() => handleSendBillWhatsApp({ orderId: lastGeneratedBill.orderId, billId: lastGeneratedBill.billId })}
+                        className="h-8 px-2.5 text-xs bg-emerald-600 hover:bg-emerald-700 text-white shrink-0 gap-1"
+                      >
+                        {isSendingWhatsApp ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Send className="w-3.5 h-3.5" />}
+                        Send Bill to WhatsApp
+                      </Button>
+                    </div>
                   </div>
                 )}
               </div>

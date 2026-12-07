@@ -28,8 +28,10 @@ export default function Notifications() {
   const [restaurantId, setRestaurantId] = useState("")
 
   // Master Notification Channel
-  const [notificationChannel, setNotificationChannel] = useState<'WHATSAPP' | 'TELEGRAM' | 'BOTH'>('WHATSAPP')
+  const [notificationChannel, setNotificationChannel] = useState<'WHATSAPP' | 'TELEGRAM' | 'BOTH' | 'APP' | 'ALL'>('WHATSAPP')
   const [enabled, setEnabled] = useState(true)
+  const [testingAppShift1, setTestingAppShift1] = useState(false)
+  const [testingAppShift2, setTestingAppShift2] = useState(false)
 
   // WhatsApp Settings & State
   const [whatsappEnabled, setWhatsappEnabled] = useState(true)
@@ -59,7 +61,41 @@ export default function Notifications() {
   const [shift2EndTime, setShift2EndTime] = useState("09:59")
   const [shift2SendTime, setShift2SendTime] = useState("10:00")
 
+  const [savedSnapshot, setSavedSnapshot] = useState<string | null>(null)
   const pollingTimerRef = useRef<any>(null)
+
+  const buildSettingsSnapshot = (vals: {
+    enabled: boolean
+    notificationChannel: string
+    whatsappEnabled: boolean
+    whatsappPhoneNumber: string
+    telegramChatId: string
+    shift1Enabled: boolean
+    shift1StartTime: string
+    shift1EndTime: string
+    shift1SendTime: string
+    shift2Enabled: boolean
+    shift2StartTime: string
+    shift2EndTime: string
+    shift2SendTime: string
+  }) => JSON.stringify(vals)
+
+  const currentSnapshot = buildSettingsSnapshot({
+    enabled,
+    notificationChannel,
+    whatsappEnabled,
+    whatsappPhoneNumber: whatsappPhoneNumber.trim(),
+    telegramChatId: chatId.trim(),
+    shift1Enabled,
+    shift1StartTime,
+    shift1EndTime,
+    shift1SendTime,
+    shift2Enabled,
+    shift2StartTime,
+    shift2EndTime,
+    shift2SendTime,
+  })
+  const hasUnsavedChanges = savedSnapshot !== null && savedSnapshot !== currentSnapshot
 
   const fetchProfileAndWhatsAppStatus = async () => {
     try {
@@ -72,23 +108,65 @@ export default function Notifications() {
 
       if (rest.notificationSettings) {
         const s = rest.notificationSettings
-        setEnabled(s.enabled !== false)
-        setNotificationChannel(s.notificationChannel || 'WHATSAPP')
-        setChatId(s.telegramChatId || "")
+        const loadedEnabled = s.enabled !== false
+        const loadedChannel = s.notificationChannel || 'WHATSAPP'
+        const loadedChatId = s.telegramChatId || ""
+        const loadedWaEnabled = s.whatsappEnabled !== undefined ? s.whatsappEnabled : true
+        const loadedWaPhone = s.whatsappPhoneNumber || ""
+        const loadedS1Enabled = s.shift1Enabled !== undefined ? s.shift1Enabled : true
+        const loadedS1Start = s.shift1StartTime || "10:00"
+        const loadedS1End = s.shift1EndTime || "23:30"
+        const loadedS1Send = s.shift1SendTime || s.scheduledTime || "23:30"
+        const loadedS2Enabled = s.shift2Enabled !== undefined ? s.shift2Enabled : true
+        const loadedS2Start = s.shift2StartTime || "23:31"
+        const loadedS2End = s.shift2EndTime || "09:59"
+        const loadedS2Send = s.shift2SendTime || "10:00"
 
-        if (s.whatsappEnabled !== undefined) setWhatsappEnabled(s.whatsappEnabled)
-        if (s.whatsappPhoneNumber) setWhatsappPhoneNumber(s.whatsappPhoneNumber)
+        setEnabled(loadedEnabled)
+        setNotificationChannel(loadedChannel)
+        setChatId(loadedChatId)
+        setWhatsappEnabled(loadedWaEnabled)
+        setWhatsappPhoneNumber(loadedWaPhone)
+        setShift1Enabled(loadedS1Enabled)
+        setShift1StartTime(loadedS1Start)
+        setShift1EndTime(loadedS1End)
+        setShift1SendTime(loadedS1Send)
+        setShift2Enabled(loadedS2Enabled)
+        setShift2StartTime(loadedS2Start)
+        setShift2EndTime(loadedS2End)
+        setShift2SendTime(loadedS2Send)
 
-        if (s.shift1Enabled !== undefined) setShift1Enabled(s.shift1Enabled)
-        if (s.shift1StartTime) setShift1StartTime(s.shift1StartTime)
-        if (s.shift1EndTime) setShift1EndTime(s.shift1EndTime)
-        if (s.shift1SendTime) setShift1SendTime(s.shift1SendTime)
-        else if (s.scheduledTime) setShift1SendTime(s.scheduledTime)
-
-        if (s.shift2Enabled !== undefined) setShift2Enabled(s.shift2Enabled)
-        if (s.shift2StartTime) setShift2StartTime(s.shift2StartTime)
-        if (s.shift2EndTime) setShift2EndTime(s.shift2EndTime)
-        if (s.shift2SendTime) setShift2SendTime(s.shift2SendTime)
+        setSavedSnapshot(buildSettingsSnapshot({
+          enabled: loadedEnabled,
+          notificationChannel: loadedChannel,
+          whatsappEnabled: loadedWaEnabled,
+          whatsappPhoneNumber: loadedWaPhone.trim(),
+          telegramChatId: loadedChatId.trim(),
+          shift1Enabled: loadedS1Enabled,
+          shift1StartTime: loadedS1Start,
+          shift1EndTime: loadedS1End,
+          shift1SendTime: loadedS1Send,
+          shift2Enabled: loadedS2Enabled,
+          shift2StartTime: loadedS2Start,
+          shift2EndTime: loadedS2End,
+          shift2SendTime: loadedS2Send,
+        }))
+      } else {
+        setSavedSnapshot(buildSettingsSnapshot({
+          enabled: true,
+          notificationChannel: 'WHATSAPP',
+          whatsappEnabled: true,
+          whatsappPhoneNumber: '',
+          telegramChatId: '',
+          shift1Enabled: true,
+          shift1StartTime: '10:00',
+          shift1EndTime: '23:30',
+          shift1SendTime: '23:30',
+          shift2Enabled: true,
+          shift2StartTime: '23:31',
+          shift2EndTime: '09:59',
+          shift2SendTime: '10:00',
+        }))
       }
 
       // Check WhatsApp Status
@@ -150,7 +228,14 @@ export default function Notifications() {
       const res = await api.post(`/restaurants/${restaurantId}/whatsapp/qr`)
       const d = res.data.data
       setWhatsappStatus(d.status)
-      if (d.qrCode) {
+      if (d.status === 'CONNECTED') {
+        setWhatsappQrCode(null)
+        if (d.connectedNumber) setWhatsappConnectedNumber(d.connectedNumber)
+        toast({
+          title: "WhatsApp Already Connected",
+          description: "Your WhatsApp device is linked and ready.",
+        })
+      } else if (d.qrCode) {
         setWhatsappQrCode(d.qrCode)
         toast({
           title: "QR Code Ready",
@@ -220,6 +305,7 @@ export default function Notifications() {
         }
       })
 
+      setSavedSnapshot(currentSnapshot)
       toast({
         title: "Settings Saved",
         description: "Shift-wise notification schedule and channels updated successfully.",
@@ -257,7 +343,9 @@ export default function Notifications() {
       })
       toast({
         title: "WhatsApp Report Sent! 🚀",
-        description: res.data?.message || `Check WhatsApp on ${phone} for your shift PDF and drinks stock report.`,
+        description: hasUnsavedChanges
+          ? `${res.data?.message || `Sent to ${phone}.`} Remember to click "Save Notification Preferences" below so scheduled shift reports use these settings.`
+          : res.data?.message || `Check WhatsApp on ${phone} for your shift PDF and drinks stock report.`,
       })
     } catch (err: any) {
       toast({
@@ -268,6 +356,28 @@ export default function Notifications() {
     } finally {
       if (shift === 'SHIFT_1') setTestingWAShift1(false)
       else setTestingWAShift2(false)
+    }
+  }
+
+  const handleSendTestApp = async (shift: 'SHIFT_1' | 'SHIFT_2') => {
+    if (!restaurantId) return
+    if (shift === 'SHIFT_1') setTestingAppShift1(true)
+    else setTestingAppShift2(true)
+    try {
+      const res = await api.post(`/notifications/owner/test-shift`, { shift })
+      toast({
+        title: "Owner App Notification Sent!",
+        description: res.data?.message || "Check the RestoPilot Owner Mobile App.",
+      })
+    } catch (err: any) {
+      toast({
+        title: "Failed to Send App Notification",
+        description: err.response?.data?.message || "Please try again.",
+        variant: "destructive"
+      })
+    } finally {
+      if (shift === 'SHIFT_1') setTestingAppShift1(false)
+      else setTestingAppShift2(false)
     }
   }
 
@@ -358,7 +468,21 @@ export default function Notifications() {
                   <Label className="text-xs font-bold uppercase tracking-wider text-gray-500 mb-2 block">
                     Select Notification Channel
                   </Label>
-                  <div className="grid grid-cols-3 gap-3">
+                  <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
+                    <button
+                      type="button"
+                      onClick={() => setNotificationChannel('APP')}
+                      className={`p-3 rounded-xl border text-center transition-all flex flex-col items-center gap-1.5 ${
+                        notificationChannel === 'APP'
+                          ? 'bg-orange-500/10 border-orange-500 text-orange-800 ring-2 ring-orange-400 font-bold shadow-sm'
+                          : 'bg-white border-gray-200 hover:bg-gray-50 text-gray-700'
+                      }`}
+                    >
+                      <Bell className="w-5 h-5 text-orange-600" />
+                      <span className="text-sm">Owner App</span>
+                      <span className="text-[10px] text-orange-600 font-semibold uppercase">Push + Live</span>
+                    </button>
+
                     <button
                       type="button"
                       onClick={() => setNotificationChannel('WHATSAPP')}
@@ -369,8 +493,8 @@ export default function Notifications() {
                       }`}
                     >
                       <Smartphone className="w-5 h-5 text-emerald-600" />
-                      <span className="text-sm">WhatsApp (Free)</span>
-                      <span className="text-[10px] text-emerald-600 font-semibold uppercase">Recommended</span>
+                      <span className="text-sm">WhatsApp</span>
+                      <span className="text-[10px] text-emerald-600 font-semibold uppercase">QR Linked</span>
                     </button>
 
                     <button
@@ -397,8 +521,22 @@ export default function Notifications() {
                       }`}
                     >
                       <Sparkles className="w-5 h-5 text-purple-600" />
-                      <span className="text-sm">Both Channels</span>
+                      <span className="text-sm">WA + TG</span>
                       <span className="text-[10px] text-purple-600">WhatsApp + Telegram</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setNotificationChannel('ALL')}
+                      className={`p-3 rounded-xl border text-center transition-all flex flex-col items-center gap-1.5 ${
+                        notificationChannel === 'ALL'
+                          ? 'bg-indigo-500/10 border-indigo-500 text-indigo-800 ring-2 ring-indigo-400 font-bold shadow-sm'
+                          : 'bg-white border-gray-200 hover:bg-gray-50 text-gray-700'
+                      }`}
+                    >
+                      <ShieldCheck className="w-5 h-5 text-indigo-600" />
+                      <span className="text-sm">All Channels</span>
+                      <span className="text-[10px] text-indigo-600">App + WA + TG</span>
                     </button>
                   </div>
                 </div>
@@ -406,8 +544,48 @@ export default function Notifications() {
             </CardContent>
           </Card>
 
+          {/* OWNER MOBILE APP CARD */}
+          {enabled && (notificationChannel === 'APP' || notificationChannel === 'ALL') && (
+            <Card className="border-orange-500/30 shadow-sm relative overflow-hidden">
+              <div className="absolute top-0 left-0 right-0 h-1.5 bg-gradient-to-r from-orange-500 to-amber-500" />
+              <CardHeader className="pb-3">
+                <CardTitle className="text-base font-bold text-gray-900 flex items-center gap-2">
+                  <Bell className="w-4 h-4 text-orange-600" />
+                  RestoPilot Owner Mobile App Notifications
+                </CardTitle>
+                <CardDescription className="text-xs">
+                  Shift sales, drinks stock, and profit reports are delivered directly to the Owner Mobile App at your configured shift times using the same web login credentials.
+                </CardDescription>
+              </CardHeader>
+              <CardContent className="flex flex-wrap gap-3">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={testingAppShift1}
+                  onClick={() => handleSendTestApp('SHIFT_1')}
+                  className="text-xs font-semibold border-orange-300 text-orange-800 hover:bg-orange-50"
+                >
+                  {testingAppShift1 ? <Loader2 className="w-3.5 h-3.5 mr-1.5 animate-spin" /> : <Bell className="w-3.5 h-3.5 mr-1.5 text-orange-600" />}
+                  Test Shift 1 in Owner App
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={testingAppShift2}
+                  onClick={() => handleSendTestApp('SHIFT_2')}
+                  className="text-xs font-semibold border-orange-300 text-orange-800 hover:bg-orange-50"
+                >
+                  {testingAppShift2 ? <Loader2 className="w-3.5 h-3.5 mr-1.5 animate-spin" /> : <Bell className="w-3.5 h-3.5 mr-1.5 text-orange-600" />}
+                  Test Shift 2 in Owner App
+                </Button>
+              </CardContent>
+            </Card>
+          )}
+
           {/* WHATSAPP AUTOMATION CARD */}
-          {enabled && (notificationChannel === 'WHATSAPP' || notificationChannel === 'BOTH') && (
+          {enabled && (notificationChannel === 'WHATSAPP' || notificationChannel === 'BOTH' || notificationChannel === 'ALL') && (
             <Card className="border-emerald-500/30 shadow-md relative overflow-hidden">
               <div className="absolute top-0 left-0 right-0 h-1.5 bg-gradient-to-r from-emerald-500 to-teal-500" />
               <CardHeader>
@@ -449,7 +627,19 @@ export default function Notifications() {
               </CardHeader>
               <CardContent className="space-y-5">
                 {/* QR Code / Connection Box */}
-                {whatsappStatus !== 'CONNECTED' ? (
+                {whatsappStatus === 'CONNECTING' && !whatsappQrCode ? (
+                  <div className="p-4 bg-sky-50/70 rounded-2xl border border-sky-200 flex items-center justify-between gap-4">
+                    <div className="flex items-center gap-3">
+                      <Loader2 className="w-5 h-5 text-sky-600 animate-spin shrink-0" />
+                      <div>
+                        <p className="text-sm font-bold text-sky-950">Reconnecting to WhatsApp...</p>
+                        <p className="text-xs text-sky-700">
+                          Restoring your saved WhatsApp link automatically. No QR scan needed.
+                        </p>
+                      </div>
+                    </div>
+                  </div>
+                ) : whatsappStatus !== 'CONNECTED' ? (
                   <div className="p-4 bg-emerald-50/50 rounded-2xl border border-emerald-200/80 flex flex-col md:flex-row items-center gap-6">
                     <div className="flex-1 space-y-2">
                       <h4 className="font-bold text-gray-900 text-sm md:text-base flex items-center gap-2">
@@ -588,7 +778,7 @@ export default function Notifications() {
           )}
 
           {/* TELEGRAM CARD (Available if selected) */}
-          {enabled && (notificationChannel === 'TELEGRAM' || notificationChannel === 'BOTH') && (
+          {enabled && (notificationChannel === 'TELEGRAM' || notificationChannel === 'BOTH' || notificationChannel === 'ALL') && (
             <Card className="border-sky-500/20 shadow-sm relative overflow-hidden">
               <div className="absolute top-0 left-0 right-0 h-1.5 bg-gradient-to-r from-sky-500 to-blue-500" />
               <CardHeader className="pb-3">
@@ -796,6 +986,14 @@ export default function Notifications() {
           )}
 
           {/* Action Bar */}
+          {hasUnsavedChanges && (
+            <div className="p-3 rounded-xl bg-amber-50 border border-amber-300 text-amber-900 text-xs sm:text-sm flex items-center gap-2">
+              <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
+              <span>
+                You have unsaved notification changes. Click <strong>Save Notification Preferences</strong> below so automated shift reports run with these settings.
+              </span>
+            </div>
+          )}
           <div className="flex items-center gap-4 pt-2">
             <Button
               onClick={handleSave}

@@ -44,7 +44,20 @@ export const printReceipt = (
 
   const operatorId = order.operatorId || order.operator || order.cashierName || order.issuedBy?.name || order.createdBy?.name || 'sa';
   const paymentMode = order.paymentMethod ? (order.paymentMethod.charAt(0).toUpperCase() + order.paymentMethod.slice(1).toLowerCase()) : 'Cash';
-  const tableName = order.tableName || order.tableId?.name || (typeof order.tableId === 'string' && order.tableId.length < 10 ? order.tableId : '') || order.tableNumber || '';
+  const rawTableName =
+    order.tableName ||
+    order.tableId?.name ||
+    (order.tableId?.tableNumber !== undefined && order.tableId?.tableNumber !== null
+      ? `Table ${order.tableId.tableNumber}`
+      : '') ||
+    (order.tableNumber !== undefined && order.tableNumber !== null && order.tableNumber !== ''
+      ? `Table ${order.tableNumber}`
+      : '') ||
+    (typeof order.tableId === 'string' && order.tableId.length < 10 ? order.tableId : '');
+  const tableName =
+    rawTableName && /^\d+$/.test(String(rawTableName).trim())
+      ? `Table ${String(rawTableName).trim()}`
+      : String(rawTableName || '').trim();
   const kotNo = order.kotNumber || `KOT-${cleanOrderNo}`;
   const billTitle = tableName ? '*Dine In Bill*' : (order.orderSource === 'ONLINE' ? '*Online Order Bill*' : '*Dine In Bill*');
 
