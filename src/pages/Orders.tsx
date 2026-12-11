@@ -18,14 +18,27 @@ import {
   DropdownMenuItem, 
   DropdownMenuTrigger 
 } from "@/components/ui/dropdown-menu"
-import { Search, MoreVertical, Printer, Download, Eye, Calendar, Banknote, Smartphone, CreditCard } from "lucide-react"
+import { Search, MoreVertical, Printer, Download, Eye, Calendar, Banknote, Smartphone, CreditCard, Trash2 } from "lucide-react"
 import { printReceipt } from '@/lib/printReceipt'
+import { useToast } from '@/hooks/use-toast'
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+  DialogDescription,
+  DialogFooter,
+} from '@/components/ui/dialog'
 
 export default function Orders() {
+  const { toast } = useToast()
   const [orders, setOrders] = useState<any[]>([])
   const [loading, setLoading] = useState(true)
   const [filter, setFilter] = useState('All')
   const [search, setSearch] = useState('')
+  const [selectedOrder, setSelectedOrder] = useState<any | null>(null)
+  const [orderToDelete, setOrderToDelete] = useState<any | null>(null)
+  const [deleting, setDeleting] = useState(false)
 
   useEffect(() => {
     const fetchOrders = async () => {
@@ -68,6 +81,28 @@ export default function Orders() {
 
   const handlePrint = (order: any) => {
     printReceipt(order)
+  }
+
+  const handleConfirmDelete = async () => {
+    if (!orderToDelete) return
+    setDeleting(true)
+    try {
+      await api.delete(`/orders/${orderToDelete._id}`)
+      setOrders((prev) => prev.filter((o) => o._id !== orderToDelete._id))
+      toast({
+        title: 'Order deleted',
+        description: `Order ${orderToDelete.orderNumber} was removed from active orders.`,
+      })
+      setOrderToDelete(null)
+    } catch (err: any) {
+      toast({
+        variant: 'destructive',
+        title: 'Delete failed',
+        description: err?.response?.data?.message || 'Unable to delete order.',
+      })
+    } finally {
+      setDeleting(false)
+    }
   }
 
   return (
@@ -162,15 +197,21 @@ export default function Orders() {
                             <MoreVertical className="h-4 w-4 text-gray-500" />
                           </Button>
                         </DropdownMenuTrigger>
-                        <DropdownMenuContent align="end" className="w-40">
-                          <DropdownMenuItem className="cursor-pointer text-gray-700 flex items-center">
+                        <DropdownMenuContent align="end" className="w-44">
+                          <DropdownMenuItem className="cursor-pointer text-gray-700 flex items-center" onClick={() => setSelectedOrder(order)}>
                             <Eye className="w-4 h-4 mr-2" /> View Details
                           </DropdownMenuItem>
                           <DropdownMenuItem className="cursor-pointer text-gray-700 flex items-center" onClick={() => handlePrint(order)}>
                             <Printer className="w-4 h-4 mr-2" /> Print Bill
                           </DropdownMenuItem>
-                          <DropdownMenuItem className="cursor-pointer text-gray-700 flex items-center">
+                          <DropdownMenuItem className="cursor-pointer text-gray-700 flex items-center" onClick={() => handlePrint(order)}>
                             <Download className="w-4 h-4 mr-2" /> Download Receipt
+                          </DropdownMenuItem>
+                          <DropdownMenuItem
+                            className="cursor-pointer text-red-600 focus:text-red-600 focus:bg-red-50 flex items-center"
+                            onClick={() => setOrderToDelete(order)}
+                          >
+                            <Trash2 className="w-4 h-4 mr-2" /> Delete Order
                           </DropdownMenuItem>
                         </DropdownMenuContent>
                       </DropdownMenu>
@@ -192,6 +233,83 @@ export default function Orders() {
           </Table>
         </CardContent>
       </Card>
+
+      <Dialog open={!!selectedOrder} onOpenChange={(open) => !open && setSelectedOrder(null)}>
+        <DialogContent className="max-w-lg">
+          <DialogHeader>
+            <DialogTitle>Order {selectedOrder?.orderNumber}</DialogTitle>
+            <DialogDescription>
+              {selectedOrder?.customerInfo?.name || 'Walk-in'}
+              {selectedOrder?.tableId?.name ? ` • ${selectedOrder.tableId.name}` : ''}
+              {selectedOrder?.createdAt ? ` • ${new Date(selectedOrder.createdAt).toLocaleString()}` : ''}
+            </DialogDescription>
+          </DialogHeader>
+          {selectedOrder && (
+            <div className="space-y-4">
+              <div className="border rounded-lg divide-y max-h-64 overflow-y-auto">
+                {(selectedOrder.items || []).map((item: any, idx: number) => (
+                  <div key={idx} className="flex items-center justify-between px-3 py-2 text-sm">
+                    <div>
+                      <div className="font-medium text-gray-900">{item.dishName}</div>
+                      <div className="text-xs text-gray-500">
+                        {item.quantity} × ₹{Number(item.unitPrice || 0).toFixed(2)}
+                      </div>
+                    </div>
+                    <div className="font-semibold text-gray-900">₹{Number(item.lineTotal || 0).toFixed(2)}</div>
+                  </div>
+                ))}
+              </div>
+              <div className="space-y-1 text-sm border-t pt-3">
+                <div className="flex justify-between text-gray-600">
+                  <span>Subtotal</span>
+                  <span>₹{Number(selectedOrder.subtotal || 0).toFixed(2)}</span>
+                </div>
+                {Number(selectedOrder.discount || 0) > 0 && (
+                  <div className="flex justify-between text-emerald-600">
+                    <span>Discount</span>
+                    <span>-₹{Number(selectedOrder.discount || 0).toFixed(2)}</span>
+                  </div>
+                )}
+                <div className="flex justify-between text-gray-600">
+                  <span>Taxes (GST)</span>
+                  <span>₹{Number(selectedOrder.tax || 0).toFixed(2)}</span>
+                </div>
+                <div className="flex justify-between font-bold text-base text-gray-900 pt-1">
+                  <span>Grand Total ({selectedOrder.paymentMethod || 'N/A'})</span>
+                  <span>₹{Number(selectedOrder.total || 0).toFixed(2)}</span>
+                </div>
+              </div>
+            </div>
+          )}
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setSelectedOrder(null)}>Close</Button>
+            {selectedOrder && (
+              <Button onClick={() => handlePrint(selectedOrder)}>
+                <Printer className="w-4 h-4 mr-2" /> Print Bill
+              </Button>
+            )}
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={!!orderToDelete} onOpenChange={(open) => !open && !deleting && setOrderToDelete(null)}>
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle>Delete Order {orderToDelete?.orderNumber}?</DialogTitle>
+            <DialogDescription>
+              This removes the order from active orders, billing history, and sales reports while safely keeping an archived record in the database.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button variant="outline" disabled={deleting} onClick={() => setOrderToDelete(null)}>
+              Cancel
+            </Button>
+            <Button variant="destructive" disabled={deleting} onClick={handleConfirmDelete}>
+              {deleting ? 'Deleting...' : 'Delete Order'}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   )
 }
